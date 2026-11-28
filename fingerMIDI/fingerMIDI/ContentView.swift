@@ -442,6 +442,7 @@ struct ContentView: View {
     @AppStorage("includeAudioTail") private var includeAudioTail = false
     @State private var isMIDIAnalyzing = false
     @State private var showFilePicker = false
+    @State private var isWaveformDropTargeted = false   // drag-and-drop highlight on the waveform
     @State private var loadedFileName: String?   // header display only; nil for recordings
     @State private var audioLoaded = false       // whether PCM is loaded (drives transport enablement)
     @State private var waveformThumbnail: WaveformThumbnail? = nil
@@ -611,6 +612,15 @@ struct ContentView: View {
                 )
             }
             .frame(height: 150)
+            .overlay {
+                if isWaveformDropTargeted {
+                    Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
+                        .allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                handleDroppedAudio(urls)
+            } isTargeted: { isWaveformDropTargeted = $0 }
 
             mainToolbar.padding()
 
@@ -895,6 +905,21 @@ struct ContentView: View {
     private func formatTime(_ ms: Double) -> String {
         let total = Int(max(0, ms).rounded())
         return String(format: "%02d:%02d.%03d", total / 60_000, (total / 1_000) % 60, total % 1_000)
+    }
+
+    // Drag-and-drop import onto the waveform. Replaces any loaded file without a prompt:
+    // loadFile() swaps the engine's PCM buffers (freeing the old ones) and resets all
+    // per-file state. Ignored while recording or while an offline render is reading the PCM.
+    private func handleDroppedAudio(_ urls: [URL]) -> Bool {
+        guard !isRecording, !isExporting, !isMIDIAnalyzing else { return false }
+        let audioURL = urls.first { url in
+            guard url.isFileURL else { return false }
+            let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+            return type?.conforms(to: .audio) ?? false
+        }
+        guard let url = audioURL else { return false }
+        loadFile(url: url, securityScoped: true, displayName: url.lastPathComponent)
+        return true
     }
 
     // Shared post-load routine for both file import and record-stop: loads `url` into
