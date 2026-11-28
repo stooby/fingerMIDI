@@ -436,6 +436,7 @@ struct ContentView: View {
     @State private var isPlaying = false
     @State private var isRecording = false
     @State private var showMicDeniedAlert = false
+    @State private var showLoadFailedAlert = false
     @State private var isExporting = false
     // "Include Audio Tail" checkbox in the Export Processed Audio dialog — off by
     // default, last setting persisted across dialog openings and app launches.
@@ -674,6 +675,12 @@ struct ContentView: View {
         ) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
             loadFile(url: url, securityScoped: true, displayName: url.lastPathComponent)
+        }
+        .alert("Couldn't Open Audio File", isPresented: $showLoadFailedAlert) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("The file is empty, damaged, or in a format fingerMIDI can't read. "
+                 + "Any previously loaded audio is unchanged.")
         }
         .alert("Microphone Access Needed", isPresented: $showMicDeniedAlert) {
             Button("OK", role: .cancel) { }
@@ -927,8 +934,13 @@ struct ContentView: View {
     // resets all per-file overlay / analysis / spectral state.
     private func loadFile(url: URL, securityScoped: Bool = false, displayName: String?) {
         let accessed = securityScoped && url.startAccessingSecurityScopedResource()
-        engine.loadAudioFile(from: url)
+        let loaded = engine.loadAudioFile(from: url)
         if accessed { url.stopAccessingSecurityScopedResource() }
+        // On failure the engine keeps its previous audio, so leave all UI state untouched too.
+        guard loaded else {
+            showLoadFailedAlert = true
+            return
+        }
         loadedFileName = displayName   // nil for recordings — the temp file is gone, show no name
         audioLoaded = true
         let eng = engine

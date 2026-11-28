@@ -1023,16 +1023,16 @@ struct LiveWaveform {
     };
 }
 
-- (void)loadAudioFileFromURL:(NSURL *)url {
+- (BOOL)loadAudioFileFromURL:(NSURL *)url {
     NSError *err = nil;
     AVAudioFile *file = [[AVAudioFile alloc] initForReading:url error:&err];
     if (!file) {
         NSLog(@"[AudioEngine] cannot open file: %@", err);
-        return;
+        return NO;
     }
     if (file.length == 0) {
         NSLog(@"[AudioEngine] file has zero frames, nothing to load: %@", url.lastPathComponent);
-        return;
+        return NO;
     }
 
     double targetSR = _engineSampleRate > 0.0 ? _engineSampleRate : 44100.0;
@@ -1045,7 +1045,7 @@ struct LiveWaveform {
         frameCapacity:(AVAudioFrameCount)file.length];
     if (![file readIntoBuffer:srcBuf error:&err]) {
         NSLog(@"[AudioEngine] cannot read file: %@", err);
-        return;
+        return NO;
     }
 
     // Convert to stereo float at the engine sample rate when needed
@@ -1057,7 +1057,7 @@ struct LiveWaveform {
         if (!conv) {
             NSLog(@"[AudioEngine] cannot create AVAudioConverter for %@ → %@",
                   srcBuf.format, targetFormat);
-            return;
+            return NO;
         }
         // +64 provides headroom for converter look-ahead / interpolation latency.
         AVAudioFrameCount cap =
@@ -1081,14 +1081,14 @@ struct LiveWaveform {
             }];
         if (convErr) {
             NSLog(@"[AudioEngine] resampling error: %@", convErr);
-            return;
+            return NO;
         }
     }
 
     AVAudioFrameCount frameCount = dstBuf.frameLength;
     if (frameCount == 0) {
         NSLog(@"[AudioEngine] file produced zero frames after conversion");
-        return;
+        return NO;
     }
 
     float * const *data = dstBuf.floatChannelData;
@@ -1114,6 +1114,7 @@ struct LiveWaveform {
 
     NSLog(@"[AudioEngine] loaded %u frames at %.0f Hz from %@",
           (unsigned)frameCount, targetSR, url.lastPathComponent);
+    return YES;
 }
 
 - (void)rewindToStart {

@@ -35,7 +35,9 @@
 - (void)setParameterWithId:(NSString *)parameterId value:(float)value NS_SWIFT_NAME(setParameter(id:value:));
 - (int)numParameters;
 - (NSDictionary<NSString *, id> *)parameterInfoAtIndex:(int)index NS_SWIFT_NAME(parameterInfo(at:));
-- (void)loadAudioFileFromURL:(NSURL *)url;
+/// Loads `url` into the host PCM buffers, replacing any loaded file. Returns NO (leaving the
+/// previously loaded audio untouched) if the file can't be opened, read, or converted.
+- (BOOL)loadAudioFileFromURL:(NSURL *)url;
 - (void)rewindToStart;
 - (void)setPlayheadPosition:(int64_t)frame;
 
