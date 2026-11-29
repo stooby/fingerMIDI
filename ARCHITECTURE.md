@@ -1649,8 +1649,8 @@ renderOfflineMIDI returns → Swift calls collectAndClearMidiEvents()
 
 MIDI file assembly is handled entirely in Swift using `swift-midi-file` (`MusicalMIDI1File`), keeping C++ dependencies out of the file-format layer.
 
-**Timebase:** 480 PPQ, 120 BPM.  
-**Tick conversion:** `ticks = round(timestampMs × 480 × 120 / 60 000) = round(ms × 0.96)`  
+**Timebase:** 480 PPQ at a user-set BPM (the "BPM" number box in the transport row; default 120, range 20–300, resets each launch). Event times stay real-time; the BPM sets the tick grid and the tempo event so the file plays at the original speed in a DAW whose project tempo matches.  
+**Tick conversion:** `ticks = round(timestampMs × 480 × bpm / 60 000)` (= `round(ms × 0.96)` at 120 BPM)  
 **Delta time:** events are sorted by absolute tick; each event's delta is `absTick − prevAbsTick`.
 
 RNBO emits fully-formed Note On (`0x9x`) and Note Off (`0x8x`) messages — the patch is configured to output 100 ms note durations with explicit Note Offs. The Swift layer passes all bytes through without synthesis:
@@ -1661,7 +1661,7 @@ RNBO emits fully-formed Note On (`0x9x`) and Note Off (`0x8x`) messages — the 
 | `0x8` or `0x9` + velocity == 0 | `Track.Event.noteOff(delta:note:velocity:channel:)` |
 | Other | Skipped |
 
-A `Track.Event.tempo(delta: .none, bpm: 120)` event is prepended at tick 0.
+A `Track.Event.tempo(delta: .none, bpm: bpm)` event is prepended at tick 0.
 
 #### `Onset/enable` auto-enable on MIDI export
 

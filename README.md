@@ -2,7 +2,7 @@
 
 **fingerMIDI** is a simple 2-voice audio-to-MIDI finger percussion transcription app for macOS - in active development.
 
-![fingerMIDI screenshot](assets/fingerMIDI_screenshot_20261108.png)
+![fingerMIDI screenshot](assets/fingerMIDI_screenshot_20261128.png)
 
 The flexibility of MIDI transcription lets you collect rhythmic ideas from your audio recordings, wherever inspiration strikes! 👉📲 🦅🌄 
 

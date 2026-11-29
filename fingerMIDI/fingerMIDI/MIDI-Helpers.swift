@@ -14,18 +14,22 @@ import SwiftMIDIFile
 /// free of View/engine state, so the offline-render regression test can build the
 /// same file the app does (see `MIDITranscriptionTests`).
 ///
-/// Timebase: 480 PPQ at 120 BPM → 1 tick ≈ 1.042 ms.
-/// Tick conversion: ticks = round(timestampMs × 480 × 120 / 60_000) = round(ms × 0.96).
+/// Timebase: 480 PPQ at `bpm` (default 120 BPM → 1 tick ≈ 1.042 ms).
+/// Tick conversion: ticks = round(timestampMs × 480 × bpm / 60_000)
+/// (at the default 120 BPM, = round(ms × 0.96)).
+///
+/// `bpm` is both the tempo written to the file's tempo event and the grid the ticks are
+/// quantized to. Event times stay real-time, so the file plays at the original speed in a
+/// DAW whose project tempo matches `bpm`, and its beats align with the DAW's beat grid.
 ///
 /// RNBO emits fully-formed Note On (0x9x) and Note Off (0x8x) messages; both are passed
 /// through as-is. Zero-velocity Note On (treated as Note Off per MIDI spec) is also handled.
 ///
 /// Unlike `pairMIDIEventsForDisplay`, no pairing happens here — the raw event stream is
 /// written faithfully, overlaps included.
-func buildMIDIFile(from rawEvents: [[String: Any]]) throws -> Data {
-    let bpm: Double = 120.0
+func buildMIDIFile(from rawEvents: [[String: Any]], bpm: Double = 120.0) throws -> Data {
     let ppq: UInt16 = 480
-    let ticksPerMs = Double(ppq) * bpm / 60_000.0  // 0.96
+    let ticksPerMs = Double(ppq) * bpm / 60_000.0  // 0.96 at 120 BPM
 
     // Sort events by timestamp before computing deltas.
     let sorted = rawEvents.sorted {

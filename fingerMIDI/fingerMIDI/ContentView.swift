@@ -329,19 +329,49 @@ final class ParameterStore {
 
 // MARK: - NumberInputCell
 
-/// A compact text field + label for numeric RNBO parameter entry.
+/// A compact text field + label for numeric entry (RNBO parameters, or other values
+/// such as the MIDI export BPM).
 /// Commits the value on Return or focus loss; reverts to the last valid value
-/// on invalid input; clamps to param.min…param.max.
+/// on invalid input; clamps to min…max.
 struct NumberInputCell: View {
-    let param: ParameterStore.Param
+    let label: String
+    let min: Float
+    let max: Float
     let value: Float
+    let format: (Float) -> String
     let onCommit: (Float) -> Void
 
+    /// RNBO-parameter init: label/range come from the param; precision scales with its range.
+    init(param: ParameterStore.Param, value: Float, onCommit: @escaping (Float) -> Void) {
+        let range = param.max - param.min
+        self.init(label: param.label, min: param.min, max: param.max, value: value,
+                  format: { v in
+                      if range > 10 { return String(format: "%.0f", v) }
+                      if range > 1  { return String(format: "%.2f", v) }
+                      return String(format: "%.3f", v)
+                  },
+                  onCommit: onCommit)
+    }
+
+    /// Generic init for values that aren't RNBO parameters.
+    init(label: String, min: Float, max: Float, value: Float,
+         format: @escaping (Float) -> String, onCommit: @escaping (Float) -> Void) {
+        self.label = label
+        self.min = min
+        self.max = max
+        self.value = value
+        self.format = format
+        self.onCommit = onCommit
+    }
+
     @State private var editText = ""
+    @State private var labelHeight: CGFloat = 0
     @FocusState private var isFocused: Bool
 
+    private let labelSpacing: CGFloat = 3
+
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: labelSpacing) {
             TextField("", text: $editText)
                 .textFieldStyle(.plain)
                 .frame(width: 50)
@@ -353,36 +383,34 @@ struct NumberInputCell: View {
                         .stroke(SpectralDisplayConfig.borderColor, lineWidth: 1)
                 )
                 .focused($isFocused)
-                .onAppear { editText = formatted(value) }
+                .onAppear { editText = format(value) }
                 .onChange(of: value) { _, new in
-                    if !isFocused { editText = formatted(new) }
+                    if !isFocused { editText = format(new) }
                 }
                 .onChange(of: isFocused) { _, focused in
                     if !focused { commit() }
                 }
                 .onSubmit { isFocused = false }
-            Text(param.label)
+            Text(label)
                 .font(.parameterLabel)
                 .foregroundStyle(.secondary)
                 .frame(width: 62)
                 .multilineTextAlignment(.center)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { labelHeight = $0 }
         }
-    }
-
-    private func formatted(_ v: Float) -> String {
-        let range = param.max - param.min
-        if range > 10 { return String(format: "%.0f", v) }
-        if range > 1  { return String(format: "%.2f", v) }
-        return String(format: "%.3f", v)
+        // Visually center the number box (not the box + label stack) against neighboring
+        // controls, with the label hanging below. Offset leaves the layout size unchanged,
+        // so nothing else in the toolbar moves.
+        .offset(y: (labelHeight + labelSpacing) / 2)
     }
 
     private func commit() {
         guard let parsed = Float(editText) else {
-            editText = formatted(value)
+            editText = format(value)
             return
         }
-        let clamped = clampToRange(parsed, min: param.min, max: param.max)
-        editText = formatted(clamped)
+        let clamped = clampToRange(parsed, min: min, max: max)
+        editText = format(clamped)
         onCommit(clamped)
     }
 }
@@ -438,6 +466,7 @@ struct ContentView: View {
     @State private var showMicDeniedAlert = false
     @State private var showLoadFailedAlert = false
     @State private var isExporting = false
+    @State private var midiBPM: Float = 120      // timebase/tempo written to exported .mid; resets each launch
     // "Include Audio Tail" checkbox in the Export Processed Audio dialog — off by
     // default, last setting persisted across dialog openings and app launches.
     @AppStorage("includeAudioTail") private var includeAudioTail = false
@@ -735,8 +764,15 @@ struct ContentView: View {
 
             Spacer()
 
-            // Transport: playhead position, rewind, play/stop, record.
+            // Transport: MIDI export BPM, playhead position, rewind, play/stop, record.
             HStack(spacing: 8) {
+                // Tempo/timebase of the exported MIDI file (match your DAW project's tempo).
+                NumberInputCell(label: "BPM", min: 20, max: 300, value: midiBPM,
+                                format: { String(format: "%.1f", $0) }) { newVal in
+                    midiBPM = (newVal * 10).rounded() / 10   // snap to the 1 decimal shown
+                }
+                .tooltip("midi.bpm")
+
                 // Playhead position (playback) / elapsed time (recording, in red).
                 TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { _ in
                     let ms = isRecording ? engine.recordingElapsedMs
@@ -1200,6 +1236,7 @@ struct ContentView: View {
         // Snapshot onset tuning params used for this render so the overlay
         // and staleness check reflect exactly what was rendered.
         let snapshot = currentOnsetParamSnapshot()
+        let bpm = Double(midiBPM)
 
         isExporting = true
         DispatchQueue.global(qos: .userInitiated).async { [engine] in
@@ -1208,7 +1245,7 @@ struct ContentView: View {
             let notes = pairMIDIEventsForDisplay(rawEvents)
 
             do {
-                let data = try buildMIDIFile(from: rawEvents)
+                let data = try buildMIDIFile(from: rawEvents, bpm: bpm)
                 try data.write(to: url, options: .atomic)
             } catch {
                 NSLog("[ContentView] MIDI export error: %@", error.localizedDescription)

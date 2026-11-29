@@ -48,6 +48,7 @@ enum ControlTooltips {
         "import.audio":       "Import Audio",
         "export.audio":       "Export Audio",
         "export.midi":        "Export MIDI",
+        "midi.bpm":           "MIDI File Tempo (BPM): 20 - 300\nSet to the tempo of your performance so the exported\nMIDI file lines up with your DAW's grid at that project tempo.",
         "greyhole.randomize": "Randomize Greyhole Delay Preset",
     ]
 

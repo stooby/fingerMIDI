@@ -2,9 +2,9 @@
 //  MIDIHelpersTests.swift
 //  fingerMIDI-Tests
 //
-//  Tests for pairMIDIEventsForDisplay: the pure note-on/note-off pairing logic
-//  that turns raw RNBO MIDI event dicts into MIDINoteEvent notes for the overlay.
-//  No audio engine involved.
+//  Tests for the pure MIDI helpers: pairMIDIEventsForDisplay (note-on/note-off pairing
+//  that turns raw RNBO MIDI event dicts into MIDINoteEvent notes for the overlay) and
+//  buildMIDIFile (SMF export, including its BPM timebase). No audio engine involved.
 //
 
 import XCTest
@@ -156,5 +156,111 @@ final class MIDIHelpersTests: XCTestCase {
         XCTAssertEqual(notes[0].durationMs, 20, accuracy: 0.001)
         XCTAssertEqual(notes[1].onsetMs, 1020, accuracy: 0.001)
         XCTAssertEqual(notes[1].durationMs, 50, accuracy: 0.001)    // flush fallback
+    }
+
+    // MARK: buildMIDIFile — BPM timebase
+
+    /// What `buildMIDIFile` wrote, read back from the raw bytes.
+    private struct ParsedMIDIFile {
+        var ticksPerQuarter: Int = 0
+        var microsecondsPerQuarter: Int?               // first Set Tempo event, if any
+        var notes: [(tick: Int, isOn: Bool, note: UInt8)] = []   // absolute ticks, in file order
+    }
+
+    /// Minimal reader for the files `buildMIDIFile` emits: one MTrk, explicit status bytes
+    /// (no running status), Set Tempo meta event, channel note messages. The full-featured
+    /// parser lives in MIDITranscriptionTests; this one only needs to see ticks, PPQ, tempo.
+    private func parse(_ data: Data) throws -> ParsedMIDIFile {
+        let b = [UInt8](data)
+        var i = 0
+        func u16() -> Int { defer { i += 2 }; return Int(b[i]) << 8 | Int(b[i + 1]) }
+        func u32() -> Int { defer { i += 4 }; return Int(b[i]) << 24 | Int(b[i + 1]) << 16 | Int(b[i + 2]) << 8 | Int(b[i + 3]) }
+        func vlq() -> Int {
+            var v = 0
+            while true { let x = b[i]; i += 1; v = v << 7 | Int(x & 0x7F); if x & 0x80 == 0 { return v } }
+        }
+
+        XCTAssertEqual(Array(b[0..<4]), Array("MThd".utf8))
+        i = 4
+        XCTAssertEqual(u32(), 6)
+        _ = u16(); _ = u16()                           // format, track count
+        var result = ParsedMIDIFile()
+        result.ticksPerQuarter = u16()
+
+        XCTAssertEqual(Array(b[i..<(i + 4)]), Array("MTrk".utf8))
+        i += 4
+        let end = u32() + i
+        var tick = 0
+        while i < end {
+            tick += vlq()
+            let status = b[i]; i += 1
+            if status == 0xFF {                        // meta
+                let type = b[i]; i += 1
+                let len = vlq()
+                if type == 0x51, len == 3, result.microsecondsPerQuarter == nil {
+                    result.microsecondsPerQuarter = Int(b[i]) << 16 | Int(b[i + 1]) << 8 | Int(b[i + 2])
+                }
+                i += len
+            } else {                                   // 2-data-byte channel message
+                let nibble = status >> 4
+                if nibble == 0x9 || nibble == 0x8 {
+                    result.notes.append((tick, nibble == 0x9 && b[i + 1] > 0, b[i]))
+                }
+                i += 2
+            }
+        }
+        return result
+    }
+
+    func testDefaultBPMWrites120AndMatchesLegacyTicks() throws {
+        // No `bpm` argument → the original 120 BPM behavior (0.96 ticks/ms).
+        let file = try parse(buildMIDIFile(from: [noteOn(60, velocity: 100, at: 1000),
+                                                  noteOff(60, at: 1500)]))
+        XCTAssertEqual(file.ticksPerQuarter, 480)
+        XCTAssertEqual(file.microsecondsPerQuarter, 500_000)
+        XCTAssertEqual(file.notes.map(\.tick), [960, 1440])
+    }
+
+    func testCustomBPMIsWrittenToTempoEvent() throws {
+        let file = try parse(buildMIDIFile(from: [noteOn(60, velocity: 100, at: 0)], bpm: 86))
+        XCTAssertEqual(file.ticksPerQuarter, 480)      // PPQ never changes with BPM
+        let us = try XCTUnwrap(file.microsecondsPerQuarter)
+        XCTAssertEqual(Double(us), 60_000_000.0 / 86.0, accuracy: 1.0)   // ≈ 697,674
+    }
+
+    func testTicksScaleWithBPM() throws {
+        let events = [noteOn(60, velocity: 100, at: 1000), noteOff(60, at: 1500)]
+
+        let at86 = try parse(buildMIDIFile(from: events, bpm: 86))
+        XCTAssertEqual(at86.notes.map(\.tick), [688, 1032])     // ms × 480 × 86 / 60,000
+
+        let at60 = try parse(buildMIDIFile(from: events, bpm: 60))
+        XCTAssertEqual(at60.notes.map(\.tick), [480, 720])      // 1 beat per second
+    }
+
+    func testRealTimeIsPreservedAcrossBPMs() throws {
+        // The BPM changes the tick grid, never the real-time position: converting each
+        // note's ticks back to ms via the file's own PPQ and tempo must give the original
+        // times, to within one tick. Covers the UI's 20–300 range limits.
+        let times: [Double] = [0, 137, 1000, 2718.5, 11_000]
+        let events = times.map { noteOn(60, velocity: 100, at: $0) }
+
+        for bpm in [20.0, 60, 86, 120, 200, 300] {
+            let file = try parse(buildMIDIFile(from: events, bpm: bpm))
+            let us = Double(try XCTUnwrap(file.microsecondsPerQuarter))
+            let oneTickMs = 60_000.0 / (480.0 * bpm)
+            XCTAssertEqual(file.notes.count, times.count, "bpm \(bpm)")
+            for (note, expectedMs) in zip(file.notes, times) {
+                let ms = Double(note.tick) / Double(file.ticksPerQuarter) * us / 1000.0
+                XCTAssertEqual(ms, expectedMs, accuracy: oneTickMs, "bpm \(bpm), expected \(expectedMs) ms")
+            }
+        }
+    }
+
+    func testEmptyEventsStillWritesTempoAtCustomBPM() throws {
+        let file = try parse(buildMIDIFile(from: [], bpm: 90))
+        XCTAssertTrue(file.notes.isEmpty)
+        let us = try XCTUnwrap(file.microsecondsPerQuarter)
+        XCTAssertEqual(Double(us), 60_000_000.0 / 90.0, accuracy: 1.0)   // ≈ 666,667
     }
 }
