@@ -663,11 +663,10 @@ struct ContentView: View {
                 parametersPanel
             }
         }
-        // Window sizing (points, not pixels — a 2× Retina display renders these at 2252×982):
-        // fixed 605 height (min == max; 490 + the Greyhole Delay row), and a 1126 floor on width
-        // that can grow but not shrink.
+        // Window sizing (points, not pixels):
+        // fixed height and a width that can grow but not shrink.
         // Paired with .windowResizability(.contentSize) on the WindowGroup in fingerMIDIApp.
-        .frame(minWidth: 1126, idealWidth: 1126, maxWidth: 2252,
+        .frame(minWidth: 1240, idealWidth: 1240, maxWidth: 1800,
                minHeight: 605, maxHeight: 605)
         .onReceive(Timer.publish(every: 1.0 / 15.0, on: .main, in: .common).autoconnect()) { _ in
             guard isPlaying else { return }
